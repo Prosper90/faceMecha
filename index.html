@@ -34,7 +34,7 @@
   <div id="dropHint">Drop expression files</div>
   <script type="module">
     import * as THREE from 'three';
-    import { SheetDriver } from './sheet_driver.js?v=5';
+    import { SheetDriver } from './sheet_driver.js?v=6';
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x1a1a1a);
@@ -122,7 +122,7 @@
     extras.style.borderTop = '1px solid #444';
     extras.style.paddingTop = '6px';
     extras.innerHTML = `
-      <label style="display:block;margin:3px 0"><input type="checkbox" id="bgOn" checked> backdrop</label>
+      <label style="display:block;margin:3px 0"><input type="checkbox" id="bgOn"> backdrop</label>
       <label style="display:block;margin:3px 0"><input type="checkbox" id="vigOn" checked> vignette</label>
       <label style="display:block;margin:3px 0"><input type="checkbox" id="headOn" checked> head motion</label>
       <div style="margin:4px 0">group X <input id="gx" type="range" min="-0.5" max="0.5" step="0.005" value="0" style="width:110px"><span id="gxv">0.00</span></div>
@@ -202,6 +202,9 @@
           sheet.setEnabled(ch, !!urls[ch]);
         }
         if (typeof applyExtras === 'function') applyExtras();
+        // if alpha backdrop is detected async, keep backdrop unchecked
+        setTimeout(() => { if (sheet?.backdrop?.userData?.hasAlpha) { bgOn.checked = false; applyExtras(); } }, 800);
+        setTimeout(() => { if (sheet?.backdrop?.userData?.hasAlpha) { bgOn.checked = false; applyExtras(); } }, 2000);
         head.visible = false;
         const bad = Object.values(payload.slots || {}).filter(s => s.status === 'rejected');
         sourceInfo.textContent = bad.length ? `loaded with rejections: ${bad.map(b=>b.slot+':'+b.reason).join(', ')}` : 'expression set active';

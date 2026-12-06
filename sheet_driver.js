@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 
 const FOV = 30;
 const D = 1.0;
@@ -14,6 +14,8 @@ export class SheetDriver {
     this.aspect = aspect;
     this.group = new THREE.Group();
     this.group.scale.setScalar(1.6);
+    this.pivot = new THREE.Group();
+    this.group.add(this.pivot);
     cam.add(this.group);
 
     this.H = 2 * D * Math.tan((FOV * Math.PI / 180) / 2);
@@ -27,6 +29,7 @@ export class SheetDriver {
       brow:  { gain: 1.1, opacity: 0, forced: false, override: 0, enabled: !!slotUrls.brow },
     };
     this.headMotion = true;
+    this.neutralReg = registration.neutral || null;
 
     this.meshes = {};
     this.backdrop = this._mkBackdrop(slotUrls.neutral);
@@ -36,6 +39,19 @@ export class SheetDriver {
     this.meshes.smile = this._mk('smile', slotUrls.smile, 0, 3, registration.smile);
     this.meshes.brow = this._mk('brow', slotUrls.brow, 0, 4, registration.brow);
     this.vignette = this._mkVignette();
+
+    this._setPivotFromNeutral(this.neutralReg);
+  }
+
+  _setPivotFromNeutral(reg) {
+    if (!reg) return;
+    const w = reg.imgW || 1024;
+    const h = reg.imgH || 1024;
+    const cx = reg.faceCX != null ? reg.faceCX : w / 2;
+    const cy = reg.faceCY != null ? reg.faceCY : h / 2;
+    const cxW = (cx / w - 0.5) * this.W;
+    const cyW = -(cy / h - 0.5) * this.H;
+    this.pivot.position.set(-cxW, -cyW, 0);
   }
 
   _mk(name, url, opacity, order, reg) {
@@ -50,7 +66,7 @@ export class SheetDriver {
     mesh.userData.slot = name;
     mesh.userData.reg = reg || { dx: 0, dy: 0, scale: 1 };
     this._applyReg(mesh);
-    this.group.add(mesh);
+    this.pivot.add(mesh);
     return mesh;
   }
 
@@ -61,12 +77,12 @@ export class SheetDriver {
     }));
     plane.position.z = -D - 0.02;
     plane.visible = true;
-    this.group.add(plane);
+    this.pivot.add(plane);
 
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
-      // If source has transparency (background removed), skip image backdrop to avoid showing original bg.
+      // If source has transparency (background removed), hide backdrop plane.
       const samp = document.createElement('canvas');
       samp.width = Math.min(img.width, 64);
       samp.height = Math.min(img.height, 64);
@@ -77,11 +93,7 @@ export class SheetDriver {
       for (let i = 3; i < data.length; i += 4) { if (data[i] < 20) transparent++; }
       const hasAlpha = transparent > (data.length / 4) * 0.02;
       if (hasAlpha) {
-        // transparent PNG: don't use source image as backdrop (avoids removed-bg bleed-through)
-        plane.material.map = null;
-        plane.material.color.set(0x111111);
-        plane.material.opacity = 1;
-        plane.material.needsUpdate = true;
+        plane.visible = false;
         plane.userData.hasAlpha = true;
         return;
       }
@@ -140,16 +152,12 @@ export class SheetDriver {
     });
     const mesh = new THREE.Mesh(this.geo, mat);
     mesh.position.z = -D + 0.001;
-    this.group.add(mesh);
+    this.pivot.add(mesh);
     return mesh;
   }
 
   _applyReg(mesh) {
     const reg = mesh.userData.reg || { dx: 0, dy: 0, scale: 1 };
-    // registration dx,dy are in source image pixels relative to neutral; convert to plane world units.
-    // We don't know image px size here; store normalized? Backend gives pixel dx,dy. We'll approximate by assuming
-    // registration is normalized at ingest time? Easier: apply as fraction of plane using stored image size.
-    // If reg.px is provided, use it; else treat dx,dy as pixels relative to 1024-ish and scale.
     const w = reg.imgW || 1024;
     const h = reg.imgH || 1024;
     const dxW = (reg.dx || 0) / w * this.W;
@@ -219,10 +227,15 @@ export class SheetDriver {
       const p = new THREE.Vector3();
       const s = new THREE.Vector3();
       m.decompose(p, q, s);
-      this.group.quaternion.slerp(q, 0.12);
+      const e = new THREE.Euler().setFromQuaternion(q, 'YXZ');
+      e.y = THREE.MathUtils.clamp(e.y, -0.24, 0.24) * 0.8; // yaw
+      e.x = THREE.MathUtils.clamp(e.x, -0.18, 0.18) * 0.8; // pitch
+      e.z = THREE.MathUtils.clamp(e.z, -0.14, 0.14) * 0.8; // roll
+      const qc = new THREE.Quaternion().setFromEuler(e);
+      this.group.quaternion.slerp(qc, 0.10);
     } else {
       // keep stable (avoid shake for static sprite avatar)
-      this.group.quaternion.slerp(new THREE.Quaternion(), 0.1);
+      this.group.quaternion.slerp(new THREE.Quaternion(), 0.10);
     }
     return this.opacities();
   }
@@ -253,6 +266,7 @@ export class SheetDriver {
     if (this.backdrop?.material?.map && this.backdrop.userData.imgW) {
       this._applyCover(this.backdrop.material.map, this.backdrop.userData.imgW, this.backdrop.userData.imgH);
     }
+    this._setPivotFromNeutral(this.neutralReg);
     old.dispose();
   }
 

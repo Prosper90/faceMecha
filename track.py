@@ -14,6 +14,14 @@ MODEL_PATH = ROOT / "face_landmarker.task"
 _landmarker = None
 _mp_image_mod = None
 _mp_image_format = None
+_ts = 0
+_track_err_reported = False
+
+
+def _next_ts() -> int:
+    global _ts
+    _ts = max(_ts + 1, int(time.monotonic() * 1000))
+    return _ts
 
 
 def _get_landmarker():
@@ -49,7 +57,7 @@ def track(frame) -> tuple[dict[str, float], list[float], bool]:
     landmarker = _get_landmarker()
     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     mp_image = _mp_image_mod(image_format=_mp_image_format, data=rgb)
-    ts_ms = int(time.time() * 1000)
+    ts_ms = _next_ts()
     result = landmarker.detect_for_video(mp_image, ts_ms)
 
     if not result.face_blendshapes or not result.facial_transformation_matrixes:
@@ -272,6 +280,7 @@ async def capture_loop(app: web.Application) -> None:
     frame_count = 0
     fps_t0 = time.perf_counter()
     last_t = time.perf_counter()
+    err_reported = False
 
     try:
         while app[RUNNING_KEY]:
@@ -288,7 +297,10 @@ async def capture_loop(app: web.Application) -> None:
                 frame = cv2.flip(frame, 1)
                 try:
                     bs, head, ok = track(frame)
-                except Exception:
+                except Exception as e:
+                    if not err_reported:
+                        print(f"[track] frame={frame_count} error: {e!r}")
+                        err_reported = True
                     bs, head, ok = {}, state.head, False
 
                 if ok:

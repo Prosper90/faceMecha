@@ -124,9 +124,9 @@ def _registration(neutral_m: dict, variant_m: dict) -> dict[str, float]:
     n_iod = neutral_m["iod"]
     v_iod = variant_m["iod"]
     scale = float(n_iod / v_iod) if v_iod > 1e-6 else 1.0
-    # after scaling variant around its eye mid, align to neutral eye mid
-    dx = float(n_mid[0] - v_mid[0])
-    dy = float(n_mid[1] - v_mid[1])
+    # after scaling variant, align to neutral eye mid (scale applied to offset)
+    dx = float(n_mid[0] - scale * v_mid[0])
+    dy = float(n_mid[1] - scale * v_mid[1])
     vw, vh = variant_m["size"]
     nw, nh = neutral_m["size"]
     return {"dx": dx, "dy": dy, "scale": scale, "imgW": float(vw), "imgH": float(vh), "neutralW": float(nw), "neutralH": float(nh)}
@@ -152,7 +152,8 @@ def _ingest_slots(slot_images: dict[str, tuple[Path, np.ndarray]]) -> IngestResu
     assert n_metrics is not None
     n_size = n_metrics["size"]
     nw, nh = n_metrics["size"]
-    result.slots["neutral"] = SlotStatus(slot="neutral", status="ok", path=str(n_path), image=n_img, registration={"dx": 0.0, "dy": 0.0, "scale": 1.0, "imgW": float(nw), "imgH": float(nh)})
+    n_cx, n_cy = n_metrics["eye_mid"]
+    result.slots["neutral"] = SlotStatus(slot="neutral", status="ok", path=str(n_path), image=n_img, registration={"dx": 0.0, "dy": 0.0, "scale": 1.0, "imgW": float(nw), "imgH": float(nh), "faceCX": float(n_cx), "faceCY": float(n_cy)})
 
     for slot in VARIANT_SLOTS:
         if slot not in slot_images:
@@ -180,7 +181,8 @@ def _ingest_slots(slot_images: dict[str, tuple[Path, np.ndarray]]) -> IngestResu
         result.registration[slot] = reg
 
     nw, nh = n_metrics["size"]
-    result.registration["neutral"] = {"dx": 0.0, "dy": 0.0, "scale": 1.0, "imgW": float(nw), "imgH": float(nh)}
+    n_cx, n_cy = n_metrics["eye_mid"]
+    result.registration["neutral"] = {"dx": 0.0, "dy": 0.0, "scale": 1.0, "imgW": float(nw), "imgH": float(nh), "faceCX": float(n_cx), "faceCY": float(n_cy)}
     # if any non-neutral slot rejected, whole set fails per "Reject the set..."
     if any(s.status == "rejected" and s.slot != "neutral" for s in result.slots.values()):
         result.ok = False
