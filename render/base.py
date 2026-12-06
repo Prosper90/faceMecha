@@ -1,0 +1,9 @@
+from pathlib import Path
+from typing import Protocol
+
+
+class Renderer(Protocol):
+    def load(self, source: Path) -> None: ...
+    def drive(self, bs: dict[str, float], head: list[float]) -> None: ...
+    def frame(self) -> bytes: ...
+    def kind(self) -> str: ...  # "neural" | "rig" | "procedural"

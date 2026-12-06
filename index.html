@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Face Mecha</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #111; overflow: hidden; font-family: monospace; color: #ddd; }
+    #hud { position: fixed; top: 12px; left: 12px; color: #0f0; background: rgba(0,0,0,0.6); padding: 8px 12px; border-radius: 6px; font-size: 14px; line-height: 1.5; z-index: 10; max-width: 340px; }
+    #hud .lost { color: #f44; } #hud .ok { color: #0f0; }
+    #debug { position: fixed; top: 12px; right: 12px; background: rgba(0,0,0,0.65); color: #ddd; padding: 8px 12px; border-radius: 6px; font: 12px monospace; max-height: 92vh; overflow: auto; z-index: 10; display: none; }
+    #thumbs { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+    .thumb { width: 58px; font-size: 10px; color: #ccc; text-align: center; }
+    .thumb img { width: 58px; height: 58px; object-fit: cover; border-radius: 4px; border: 1px solid #444; display:block; background:#222; }
+    .thumb .st { margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .okc { color: #0f0; } .badc { color: #f66; } .missc { color: #fd0; }
+    canvas { display: block; }
+    #dropHint { position: fixed; inset: 0; display:none; align-items:center; justify-content:center; background: rgba(0,0,0,0.35); color:#fff; font-size:24px; z-index: 20; pointer-events:none; }
+  </style>
+  <script type="importmap">
+  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <div>fps: <span id="fps">0</span></div>
+    <div>status: <span id="status" class="lost">lost</span></div>
+    <div id="bsLine" style="font-size:11px;color:#9cf">jaw:0 blink:0 smile:0 brow:0</div>
+    <div style="margin-top:6px"><label>Sprites <input id="sourceFile" type="file" accept=".png,.jpg,.jpeg,.json" multiple style="width:170px"></label> <button id="clearSprites" style="font-size:11px">Clear</button></div>
+    <div id="sourceInfo" style="font-size:11px;color:#aaa;margin-top:4px">Drop neutral/jaw/blink/smile/brow files, or sheet.png + sheet.json. Press D for debug.</div>
+    <div id="thumbs"></div>
+  </div>
+  <div id="debug"><div style="color:#0f0;margin-bottom:4px">debug (D to hide)</div></div>
+  <div id="dropHint">Drop expression files</div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { SheetDriver } from './sheet_driver.js?v=5';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1a1a1a);
+    const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 100);
+    camera.position.set(0, 0, 3);
+    scene.add(camera);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+    const dir = new THREE.DirectionalLight(0xffffff, 0.8);
+    dir.position.set(1, 2, 3);
+    scene.add(dir);
+
+    // Procedural fallback head
+    const head = new THREE.Group();
+    scene.add(head);
+    const skin = new THREE.MeshStandardMaterial({ color: 0xd8b39a, roughness: 0.6 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.8 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf5f5f5, roughness: 0.3 });
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.5, 32, 32), skin);
+    skull.scale.set(0.85, 1, 0.9); head.add(skull);
+    const jaw = new THREE.Group(); jaw.position.set(0, -0.25, 0.15); head.add(jaw);
+    const jawMesh = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.2, 0.45), skin); jawMesh.position.set(0, -0.1, 0); jaw.add(jawMesh);
+    function makeEye(x) {
+      const g = new THREE.Group(); g.position.set(x, 0.08, 0.38);
+      g.add(new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 16), whiteMat));
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.035, 16, 16), darkMat); pupil.position.z = 0.055; g.add(pupil);
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.05), skin); lid.position.set(0, 0.07, 0.02); lid.visible = false; g.add(lid);
+      head.add(g); return { g, lid };
+    }
+    const leftEye = makeEye(-0.17), rightEye = makeEye(0.17);
+    const browL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.03, 0.05), darkMat); browL.position.set(-0.17, 0.22, 0.4); head.add(browL);
+    const browR = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.03, 0.05), darkMat); browR.position.set(0.17, 0.22, 0.4); head.add(browR);
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.03, 0.05), new THREE.MeshStandardMaterial({ color: 0x993333 }));
+    mouth.position.set(0, -0.18, 0.42); head.add(mouth);
+
+    const fpsEl = document.getElementById('fps');
+    const statusEl = document.getElementById('status');
+    const bsLine = document.getElementById('bsLine');
+    const debugEl = document.getElementById('debug');
+    const sourceInfo = document.getElementById('sourceInfo');
+    const thumbsEl = document.getElementById('thumbs');
+    const sourceInput = document.getElementById('sourceFile');
+    const dropHint = document.getElementById('dropHint');
+
+    let targetQuat = new THREE.Quaternion();
+    let sheet = null;
+    let lastBS = {};
+
+    // Debug panel: per channel slider (0-1) overrides live input, force toggle, current opacity readout
+    const debugChannels = ['jaw','blink','smile','brow'];
+    const debugUI = {};
+    for (const ch of debugChannels) {
+      const row = document.createElement('div');
+      row.style.margin = '4px 0';
+      row.innerHTML = `<div style="display:flex;gap:6px;align-items:center">
+        <span style="width:44px">${ch}</span>
+        <input type="range" min="0" max="1" step="0.01" value="0" data-ch="${ch}" style="width:110px">
+        <span class="v" style="width:34px">0.00</span>
+        <label style="font-size:11px"><input type="checkbox" class="f">force</label>
+        <span class="op" style="width:54px;color:#8cf">op:0.00</span>
+      </div>`;
+      debugEl.appendChild(row);
+      const slider = row.querySelector('input[type=range]');
+      const v = row.querySelector('.v');
+      const force = row.querySelector('.f');
+      const op = row.querySelector('.op');
+      debugUI[ch] = { slider, v, force, op };
+      slider.addEventListener('input', () => {
+        v.textContent = Number(slider.value).toFixed(2);
+        if (sheet) { sheet.setOverride(ch, Number(slider.value)); if (force.checked) sheet.setForce(ch, true, Number(slider.value)); }
+      });
+      force.addEventListener('change', () => {
+        if (sheet) sheet.setForce(ch, force.checked, Number(slider.value));
+      });
+    }
+
+    // backdrop / vignette / centering controls
+    const extras = document.createElement('div');
+    extras.style.marginTop = '8px';
+    extras.style.borderTop = '1px solid #444';
+    extras.style.paddingTop = '6px';
+    extras.innerHTML = `
+      <label style="display:block;margin:3px 0"><input type="checkbox" id="bgOn" checked> backdrop</label>
+      <label style="display:block;margin:3px 0"><input type="checkbox" id="vigOn" checked> vignette</label>
+      <label style="display:block;margin:3px 0"><input type="checkbox" id="headOn" checked> head motion</label>
+      <div style="margin:4px 0">group X <input id="gx" type="range" min="-0.5" max="0.5" step="0.005" value="0" style="width:110px"><span id="gxv">0.00</span></div>
+      <div style="margin:4px 0">group Y <input id="gy" type="range" min="-0.5" max="0.5" step="0.005" value="0" style="width:110px"><span id="gyv">0.00</span></div>
+    `;
+    debugEl.appendChild(extras);
+    const bgOn = extras.querySelector('#bgOn');
+    const vigOn = extras.querySelector('#vigOn');
+    const headOn = extras.querySelector('#headOn');
+    const gx = extras.querySelector('#gx');
+    const gy = extras.querySelector('#gy');
+    const gxv = extras.querySelector('#gxv');
+    const gyv = extras.querySelector('#gyv');
+    function applyExtras(){ if(!sheet) return; sheet.setBackdropVisible(bgOn.checked); sheet.setVignetteVisible(vigOn.checked); sheet.setHeadMotion(headOn.checked); sheet.setGroupOffset(Number(gx.value), Number(gy.value)); gxv.textContent = Number(gx.value).toFixed(2); gyv.textContent = Number(gy.value).toFixed(2); }
+    bgOn.addEventListener('change', applyExtras);
+    vigOn.addEventListener('change', applyExtras);
+    headOn.addEventListener('change', applyExtras);
+    gx.addEventListener('input', applyExtras);
+    gy.addEventListener('input', applyExtras);
+
+    addEventListener('keydown', (e) => {
+      if (e.key === 'd' || e.key === 'D') {
+        debugEl.style.display = debugEl.style.display === 'none' ? 'block' : 'none';
+      }
+    });
+
+    function updateDebugOps() {
+      if (!sheet) return;
+      const ops = sheet.opacities();
+      for (const ch of debugChannels) {
+        debugUI[ch].op.textContent = `op:${(ops[ch] ?? 0).toFixed(2)}`;
+      }
+    }
+
+    function renderThumbs(payload) {
+      thumbsEl.innerHTML = '';
+      const slots = ['neutral','jaw','blink','smile','brow'];
+      for (const s of slots) {
+        const st = payload.slots?.[s] || { status: 'missing' };
+        const div = document.createElement('div');
+        div.className = 'thumb';
+        const img = document.createElement('img');
+        if (payload.slot_urls?.[s]) img.src = payload.slot_urls[s];
+        const label = document.createElement('div'); label.textContent = s;
+        const stat = document.createElement('div');
+        stat.className = 'st ' + (st.status === 'ok' ? 'okc' : st.status === 'rejected' ? 'badc' : 'missc');
+        stat.textContent = st.status + (st.reason ? `: ${st.reason}` : '') + (st.warning ? ` (${st.warning})` : '');
+        div.append(img, label, stat);
+        thumbsEl.appendChild(div);
+      }
+    }
+
+    async function ingestFiles(fileList) {
+      const files = Array.from(fileList || []);
+      if (!files.length) return;
+      sourceInfo.textContent = `ingesting ${files.length} file(s)...`;
+      sourceInfo.style.color = '#fd0';
+      const fd = new FormData();
+      for (const f of files) fd.append('files', f, f.name);
+      try {
+        const resp = await fetch('/api/ingest', { method: 'POST', body: fd });
+        const payload = await resp.json();
+        renderThumbs(payload);
+        if (!payload.slots?.neutral || payload.slots.neutral.status !== 'ok') {
+          sheet?.dispose(); sheet = null; head.visible = true;
+          sourceInfo.textContent = `rejected: ${payload.reason || payload.slots?.neutral?.reason || 'missing neutral'}`;
+          sourceInfo.style.color = '#f66';
+          return;
+        }
+        // build slot urls for available slots
+        const urls = {};
+        for (const [k, u] of Object.entries(payload.slot_urls || {})) urls[k] = u;
+        const reg = payload.registration || {};
+        sheet?.dispose();
+        sheet = new SheetDriver(camera, urls, reg, innerWidth / innerHeight);
+        for (const ch of debugChannels) {
+          sheet.setEnabled(ch, !!urls[ch]);
+        }
+        if (typeof applyExtras === 'function') applyExtras();
+        head.visible = false;
+        const bad = Object.values(payload.slots || {}).filter(s => s.status === 'rejected');
+        sourceInfo.textContent = bad.length ? `loaded with rejections: ${bad.map(b=>b.slot+':'+b.reason).join(', ')}` : 'expression set active';
+        sourceInfo.style.color = bad.length ? '#fd0' : '#0f0';
+      } catch (err) {
+        console.error(err);
+        sourceInfo.textContent = `ingest failed: ${err}`;
+        sourceInfo.style.color = '#f66';
+      }
+    }
+
+    sourceInput.addEventListener('change', async (e) => { await ingestFiles(e.target.files); sourceInput.value = ''; });
+    document.getElementById('clearSprites').addEventListener('click', async () => {
+      try { await fetch('/api/ingest/clear', { method: 'POST' }); } catch {}
+      sheet?.dispose(); sheet = null; head.visible = true;
+      thumbsEl.innerHTML = '';
+      sourceInfo.textContent = 'Cleared. Drop/select new sprite files.';
+      sourceInfo.style.color = '#aaa';
+      sourceInput.value = '';
+    });
+
+    // Drag and drop onto canvas/window
+    addEventListener('dragover', (e) => { e.preventDefault(); dropHint.style.display = 'flex'; });
+    addEventListener('dragleave', (e) => { if (e.target === dropHint || e.relatedTarget === null) dropHint.style.display = 'none'; });
+    addEventListener('drop', (e) => {
+      e.preventDefault(); dropHint.style.display = 'none';
+      if (e.dataTransfer?.files?.length) ingestFiles(e.dataTransfer.files);
+    });
+
+    function applyProcedural(bs) {
+      const jawOpen = Math.max(0, Math.min(1, Number(bs.jawOpen || 0)));
+      jaw.rotation.x = -jawOpen * 0.35;
+      mouth.scale.x = 1 + (Number(bs.mouthSmileLeft||0)+Number(bs.mouthSmileRight||0)) * 0.25;
+      mouth.scale.y = 1 + jawOpen * 2;
+      const blinkL = Math.max(0, Math.min(1, Number(bs.eyeBlinkLeft || 0)));
+      const blinkR = Math.max(0, Math.min(1, Number(bs.eyeBlinkRight || 0)));
+      leftEye.lid.visible = blinkL > 0.5; rightEye.lid.visible = blinkR > 0.5;
+      leftEye.g.scale.y = 1 - blinkL * 0.9; rightEye.g.scale.y = 1 - blinkR * 0.9;
+      browL.position.y = 0.22 + Math.max(0, Math.min(1, Number(bs.browOuterUpLeft || 0))) * 0.05;
+      browR.position.y = 0.22 + Math.max(0, Math.min(1, Number(bs.browOuterUpRight || 0))) * 0.05;
+    }
+
+    function applyState(msg) {
+      fpsEl.textContent = Number(msg.fps ?? 0).toFixed(1);
+      statusEl.textContent = msg.ok ? 'tracking' : 'lost';
+      statusEl.className = msg.ok ? 'ok' : 'lost';
+      lastBS = msg.bs || {};
+      const jaw = Number(lastBS.jawOpen || 0);
+      const blink = Math.max(Number(lastBS.eyeBlinkLeft||0), Number(lastBS.eyeBlinkRight||0));
+      const smile = Number(lastBS.mouthSmileLeft||0) + Number(lastBS.mouthSmileRight||0);
+      const brow = Math.max(Number(lastBS.browOuterUpLeft||0), Number(lastBS.browOuterUpRight||0), Number(lastBS.browInnerUp||0));
+      bsLine.textContent = `jaw:${jaw.toFixed(2)} blink:${blink.toFixed(2)} smile:${smile.toFixed(2)} brow:${brow.toFixed(2)}`;
+      if (sheet) {
+        sheet.update(lastBS, msg.head);
+        updateDebugOps();
+        return;
+      }
+      applyProcedural(lastBS);
+      if (Array.isArray(msg.head) && msg.head.length === 16) {
+        const m = new THREE.Matrix4().fromArray(msg.head);
+        const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+        m.decompose(p, q, s);
+        targetQuat.copy(q);
+      }
+    }
+
+    function connect() {
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const ws = new WebSocket(`${proto}://${location.host}/ws`);
+      ws.onmessage = (ev) => { try { applyState(JSON.parse(ev.data)); } catch {} };
+      ws.onclose = () => setTimeout(connect, 1000);
+      ws.onerror = () => ws.close();
+    }
+    connect();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      if (!sheet) head.quaternion.slerp(targetQuat, 0.25);
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+      if (sheet) sheet.resize(camera.aspect);
+    });
+  </script>
+</body>
+</html>
