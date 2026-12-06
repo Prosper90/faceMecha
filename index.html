@@ -34,7 +34,7 @@
   <div id="dropHint">Drop expression files</div>
   <script type="module">
     import * as THREE from 'three';
-    import { SheetDriver } from './sheet_driver.js?v=6';
+    import { SheetDriver } from './sheet_driver.js?v=7';
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x1a1a1a);
@@ -271,11 +271,13 @@
       }
     }
 
+    let wsBackoff = 250;
     function connect() {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
       const ws = new WebSocket(`${proto}://${location.host}/ws`);
-      ws.onmessage = (ev) => { try { applyState(JSON.parse(ev.data)); } catch {} };
-      ws.onclose = () => setTimeout(connect, 1000);
+      ws.onopen = () => { wsBackoff = 250; };
+      ws.onmessage = (ev) => { wsBackoff = 250; try { applyState(JSON.parse(ev.data)); } catch {} };
+      ws.onclose = () => { setTimeout(connect, wsBackoff); wsBackoff = Math.min(wsBackoff * 2, 5000); };
       ws.onerror = () => ws.close();
     }
     connect();

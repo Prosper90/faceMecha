@@ -13,7 +13,7 @@ export class SheetDriver {
     this.cam = cam;
     this.aspect = aspect;
     this.group = new THREE.Group();
-    this.group.scale.setScalar(1.6);
+    this.group.scale.setScalar(1.25);
     this.pivot = new THREE.Group();
     this.group.add(this.pivot);
     cam.add(this.group);

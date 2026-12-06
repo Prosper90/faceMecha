@@ -49,15 +49,24 @@ def test_two_faces_rejected(tmp_path):
     assert r.reason == ">1 face"
 
 
-def test_dimension_mismatch_rejected(tmp_path):
-    neutral = _face_img((1280, 720))  # 16:9
-    jaw = _face_img((800, 1000))      # 4:5, both >=512 but different dims
+def test_normalizes_to_canvas_and_preserves_alpha(tmp_path):
+    import numpy as np
+    neutral = _face_img((1280, 720))
+    jaw = _face_img((800, 1000))  # different source dims; ingest should normalise, not reject
+    # add alpha to neutral to verify preservation
+    neutral_rgba = cv2.cvtColor(neutral, cv2.COLOR_BGR2BGRA)
+    neutral_rgba[:, :, 3] = 200
     r = ingest_form_a([
-        _write(tmp_path / "neutral.png", neutral),
+        _write(tmp_path / "neutral.png", neutral_rgba),
         _write(tmp_path / "jaw.png", jaw),
     ])
-    assert not r.ok
-    assert r.reason == "dimension mismatch"
+    assert r.ok, r.reason
+    # normalised canvas 1280x720 BGRA
+    assert r.slots["neutral"].image is not None
+    assert r.slots["neutral"].image.shape == (720, 1280, 4)
+    assert r.slots["jaw"].image.shape == (720, 1280, 4)
+    # alpha channel present (not all opaque 255 after defringe is fine, but channel exists)
+    assert r.slots["neutral"].image[:, :, 3].mean() > 0
 
 
 def test_sheet_manifest_cuts_five_slots(tmp_path):
